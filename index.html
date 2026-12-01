@@ -1568,7 +1568,7 @@ const SCARF_ART = {
 // VERSION & PWA
 // ═══════════════════════════════════════════════════
 
-const APP_VERSION = '1.5.035';
+const APP_VERSION = '1.5.036';
 let swRegistration = null;
 let deferredInstallPrompt = null;
 let lastSyncTime = null;
@@ -3198,6 +3198,19 @@ function openCashBreakdown() {
   openFormModal('Cash at bank', cashBreakdownHTML(londonToday()),
     `<button class="btn btn-ghost" onclick="closeModal()">Close</button><button class="btn btn-primary" onclick="openBankBalanceForm()">Record a bank balance</button>`);
 }
+// Lifetime tally of money the owners have taken out (Owner Drawings). Never follows the reporting period.
+function drawingsTaken(today = londonToday()) {
+  const list = state.transactions.filter(t => t.category === 'Owner Drawings' && onOrBefore(t.date, today)).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : b.id - a.id));
+  return { list, total: list.reduce((a, t) => a + num(t.amount), 0) };
+}
+function openDrawingsSheet() {
+  const today = londonToday(), D = drawingsTaken(today), loan = computeAsAt(today).directorLoan;
+  openFormModal('Drawings taken', `<p class="sheet-note"><strong>Everything taken out of the business for yourselves, all time.</strong> It lowers cash but is never an expense, so profit is not affected.</p>
+    <table class="cash-break" data-testid="drawings-detail">${D.list.map(t => `<tr><td>${fmtDateLong(t.date)}${t.description && t.description !== 'Owner Drawings' ? ' · ' + esc(t.description) : ''}</td><td class="num">${fmt(num(t.amount))}</td></tr>`).join('') || '<tr><td>No drawings recorded yet</td><td class="num"></td></tr>'}
+      <tr class="total"><td>Drawings taken</td><td class="num">${fmt(D.total)}</td></tr></table>
+    <p class="sheet-note">To record one, add an expense with the category “Owner Drawings”.${Math.abs(loan) > 0.005 ? ` Loan still outstanding: <strong>${fmt(loan)}</strong> (see Balance).` : ''}</p>`,
+    `<button class="btn btn-primary" onclick="closeModal()">Close</button>`);
+}
 function openPayoutSheet() {
   const today = londonToday(), C = cashAt(today);
   const row = (l, v) => `<tr><td>${l}</td><td class="num">${fmt(v)}</td></tr>`;
@@ -3245,7 +3258,7 @@ function supportRowHTML(a, today) {
     ${item('card-orders', 'Paid orders', String(a.paidOrders), '', "reportsTab='orders';reportsOrderFilter='paid';navigate('reports')")}
     ${item('card-payouts', 'Pending payouts', fmt(C.pendingNet), 'cash-pending', 'openPayoutSheet()')}
     ${item('card-cash-total', 'Cash inc. pending', fmt(cashHeadline(today) + C.pendingNet), 'cash-inc-pending', 'openCashBreakdown()')}
-    ${item('card-loan', 'Loan outstanding', fmt(computeAsAt(today).directorLoan), 'loan-outstanding', "navigate('balance')")}
+    ${item('card-drawings', 'Drawings taken', fmt(drawingsTaken(today).total), 'drawings-taken', 'openDrawingsSheet()')}
   </div>`;
 }
 
