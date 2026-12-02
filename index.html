@@ -1568,7 +1568,7 @@ const SCARF_ART = {
 // VERSION & PWA
 // ═══════════════════════════════════════════════════
 
-const APP_VERSION = '1.5.036';
+const APP_VERSION = '1.5.038';
 let swRegistration = null;
 let deferredInstallPrompt = null;
 let lastSyncTime = null;
@@ -2176,7 +2176,11 @@ function isWeekend(s) { const { y, m, d } = parseYMD(s); const w = new Date(Date
 function addWorkingDays(s, n) { let d = s; while (n > 0) { d = addDays(d, 1); if (!isWeekend(d)) n--; } while (isWeekend(d)) d = addDays(d, 1); return d; }
 function payoutWorkingDays() { return state.settings.payoutWorkingDays !== false; }
 // First day an order's payout is counted as in the bank when no statement date is recorded on it.
+// Fold pays once a month: on the 1st, for every order placed in the month before (Tyler, 2 Dec 2026).
+function foldPaysMonthly() { return state.settings.foldPayoutMonthly !== false; }
+function firstOfNextMonth(s) { const { y, m } = parseYMD(s); return new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 10); }
 function payoutDue(o, channel) {
+  if (channel === 'fold' && foldPaysMonthly()) return firstOfNextMonth(o.date);
   const lag = channel === 'fold' ? lagDays(state.settings.foldPayoutLagDays, 14) : lagDays(state.settings.platformPayoutLagDays, 7);
   return payoutWorkingDays() ? addWorkingDays(o.date, lag) : addDays(o.date, lag + 1);
 }
@@ -2538,7 +2542,7 @@ function cashAt(date) {
   const on = d => isValidYMD(d) && d <= date;
   const C = { date, startingCash: num(s.openingCash), startingCashRecorded: s.openingCash != null && s.openingCash !== '',
     ownerIn: 0, loansIn: 0, otherIncome: 0, salesReceipts: 0, feeRefunds: 0, spent: 0, stockPurchases: 0, postageAssumed: 0,
-    returnPostage: 0, refundsPaid: 0, refundsRecorded: 0, loanRepay: 0, drawings: 0, shopifyPending: 0, foldPending: 0, shopifyRefundPending: 0, foldRefundPending: 0, feeRefundsPending: 0, confirmedReceipts: 0, shopifyLag, foldLag, lagUnit: payoutWorkingDays() ? 'working days' : 'days' };
+    returnPostage: 0, refundsPaid: 0, refundsRecorded: 0, loanRepay: 0, drawings: 0, shopifyPending: 0, foldPending: 0, shopifyRefundPending: 0, foldRefundPending: 0, feeRefundsPending: 0, confirmedReceipts: 0, shopifyLag, foldLag, foldMonthly: foldPaysMonthly(), lagUnit: payoutWorkingDays() ? 'working days' : 'days' };
   state.transactions.forEach(t => {
     if (!on(t.date) || t.category === 'Sales') return;
     const a = num(t.amount);
@@ -3180,7 +3184,7 @@ function cashBreakdownHTML(today) {
       <tr><td>Starting cash</td><td class="num">${C.startingCashRecorded ? fmt(C.startingCash) : 'Not recorded'}</td></tr>
       ${row('Owner investment and loans received', C.ownerIn + C.loansIn, '+')}
       ${C.otherIncome ? row('Other income', C.otherIncome, '+') : ''}
-      ${row(`Sales receipts — estimated (payouts assumed to arrive ${C.shopifyLag} ${C.lagUnit} after a Shopify order, ${C.foldLag} after Fold)`, C.salesReceipts, '+')}
+      ${row(`Sales receipts — estimated (payouts assumed to arrive ${C.shopifyLag} ${C.lagUnit} after a Shopify order, ${C.foldMonthly ? 'Fold on the 1st of the next month' : C.foldLag + ' after Fold'})`, C.salesReceipts, '+')}
       ${C.feeRefunds ? row('Platform fees refunded', C.feeRefunds, '+') : ''}
       ${row(`Money spent, including stock purchases of ${fmt(C.stockPurchases)}`, C.spent, '−')}
       ${C.postageAssumed ? row('Postage on orders', C.postageAssumed, '−') : ''}
@@ -3215,7 +3219,7 @@ function openPayoutSheet() {
   const today = londonToday(), C = cashAt(today);
   const row = (l, v) => `<tr><td>${l}</td><td class="num">${fmt(v)}</td></tr>`;
   const hasRef = pendingRefundsOn();
-  openFormModal(hasRef ? 'Pending payouts and refunds' : 'Pending payouts', `<p class="sheet-note"><strong>Excluded from cash at bank.</strong> Platform payouts for recent orders that haven't reached the bank yet (Shopify after ${C.shopifyLag} ${C.lagUnit}, Fold after ${C.foldLag}, unless a payout date from a statement is recorded on the order), as at ${fmtDateLong(today)}.</p>
+  openFormModal(hasRef ? 'Pending payouts and refunds' : 'Pending payouts', `<p class="sheet-note"><strong>Excluded from cash at bank.</strong> Platform payouts for recent orders that haven't reached the bank yet (Shopify after ${C.shopifyLag} ${C.lagUnit}, Fold ${C.foldMonthly ? 'on the 1st of the next month' : 'after ' + C.foldLag}, unless a payout date from a statement is recorded on the order), as at ${fmtDateLong(today)}.</p>
     <table class="cash-break" data-testid="payout-detail">${hasRef ? `${row('Shopify payouts to come', C.shopifyPending)}${row('Fold payouts to come', C.foldPending)}${row('Shopify refunds to go out', -C.shopifyRefundPending)}${row('Fold refunds to go out', -C.foldRefundPending)}<tr class="total"><td>Net pending</td><td class="num">${fmt(C.pendingNet)}</td></tr>`
       : `${row('Shopify', C.shopifyPending)}${row('Fold', C.foldPending)}<tr class="total"><td>Pending payouts</td><td class="num">${fmt(C.pending)}</td></tr>`}</table>
     ${hasRef ? `<p class="sheet-note">A refund on a Shopify or Fold order stays pending until the platform takes the money back: on the paid date recorded on the refund, or otherwise one payout delay after the refund. Fold refunds are shown net of the commission Fold hands back.</p>` : ''}
@@ -3586,7 +3590,7 @@ function orderFormHTML(o = null) {
         <option value="shopify" ${(!o || o.channel === 'shopify') ? 'selected' : ''}>Shopify</option><option value="fold" ${o?.channel === 'fold' ? 'selected' : ''}>Fold</option><option value="direct" ${o?.channel === 'direct' ? 'selected' : ''}>Direct — no fee</option></select></div>
       <div class="form-group" id="o-fold-rate-row" style="display:${o?.channel === 'fold' ? '' : 'none'}"><label for="o-fold-rate">Fold commission</label><select id="o-fold-rate" onchange="refreshOrderPreview()">
         <option value="" ${o?.foldCommissionRate == null ? 'selected' : ''}>Auto: 15% delivered, 25% collection</option>
-        ${[0.15, 0.2, 0.25, 0.3].map(r => `<option value="${r}" ${o?.foldCommissionRate === r ? 'selected' : ''}>${Math.round(r * 100)}% (fixed)</option>`).join('')}</select>
+        ${[...new Set([0.1, 0.15, 0.2, 0.25, 0.3, ...(o?.foldCommissionRate != null ? [Number(o.foldCommissionRate)] : [])])].sort((a, b) => a - b).map(r => `<option value="${r}" ${o?.foldCommissionRate != null && Math.abs(o.foldCommissionRate - r) < 1e-9 ? 'selected' : ''}>${+(r * 100).toFixed(2)}% (fixed)</option>`).join('')}</select>
         <p class="form-hint">Commission is on the scarf price only; card fees are added automatically.</p></div>
     </div>
     ${o?.costSnapshot ? `<p class="form-hint" style="margin-top:10px">Locked costs stay as they are when you change the customer, order #, date, revenue or quantities. A new product or shipping method uses the rate for the order date. To change locked costs, use Correct costs, or change the cost in Settings and choose “Apply to existing orders too”.</p>` : ''}
@@ -4301,7 +4305,10 @@ function renderSettings(el, actions) {
         ${bal.length ? bal.map(b => `<div class="form-hint" style="font-size:13px">${fmt(num(b.amount))} on ${fmtDateLong(b.asAt)} · ${esc(b.source)}</div>`).join('') : '<p class="form-hint">None recorded yet.</p>'}
         <button class="btn btn-secondary btn-sm" style="margin-top:6px;align-self:flex-start" onclick="openBankBalanceForm()">Record bank balance</button></div>
       <div class="form-group"><label for="s-payoutlag">Shopify payout delay (${payoutWorkingDays() ? 'working days' : 'days'})</label><input type="number" id="s-payoutlag" min="0" max="30" value="${lagDays(s.platformPayoutLagDays, 7)}" oninput="setDraft('platformPayoutLagDays', lagDays(this.value, 5))"><p class="form-hint">Used only to estimate cash.${payoutWorkingDays() ? ' Weekends are skipped.' : ''}</p></div>
-      <div class="form-group"><label for="s-foldlag">Fold payout delay (${payoutWorkingDays() ? 'working days' : 'days'})</label><input type="number" id="s-foldlag" min="0" max="60" value="${lagDays(s.foldPayoutLagDays, 14)}" oninput="setDraft('foldPayoutLagDays', lagDays(this.value, 14))"></div>
+      <div class="form-group"><label for="s-foldpay">Fold payouts</label><select id="s-foldpay" onchange="setDraft('foldPayoutMonthly', this.value === 'monthly'); document.getElementById('s-foldlag-row').style.display = this.value === 'monthly' ? 'none' : ''">
+        <option value="monthly" ${s.foldPayoutMonthly !== false ? 'selected' : ''}>Monthly: 1st of the next month</option><option value="delay" ${s.foldPayoutMonthly === false ? 'selected' : ''}>After a delay</option></select>
+        <p class="form-hint">Monthly: everything sold through Fold in a month is counted as paid on the 1st of the following month.</p></div>
+      <div class="form-group" id="s-foldlag-row" style="display:${s.foldPayoutMonthly !== false ? 'none' : ''}"><label for="s-foldlag">Fold payout delay (${payoutWorkingDays() ? 'working days' : 'days'})</label><input type="number" id="s-foldlag" min="0" max="60" value="${lagDays(s.foldPayoutLagDays, 14)}" oninput="setDraft('foldPayoutLagDays', lagDays(this.value, 14))"></div>
       ${foldSettingsHTML(s)}</div>`)}
     ${sec('Stock', `${sc.hasCount && sc.impossible ? `<div class="notice err" style="margin-bottom:12px">Saved stock count ${fmt(sc.value)} is more than everything bought (${fmt(sc.maxPossible)} at cost) — check it isn't at retail value.</div>` : ''}
       <div class="settings-form-grid">
